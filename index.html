@@ -1,0 +1,208 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>AgentProof | SAP assurance</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#162c40;font:15px/1.5 system-ui,sans-serif}main,header div{width:min(1120px,94%);margin:auto}header{background:#10283c;color:white;padding:18px 0}header div,.row,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header strong{font-size:21px;letter-spacing:-.6px}header b{color:#65e6ce;font-size:21px}header span{margin-left:auto;color:#99eadc}h1{font-size:clamp(26px,4vw,37px);letter-spacing:-1.3px;margin:26px 0 4px}p{margin:4px 0 18px;color:#506579}button,select,input,textarea{font:inherit;border:1px solid #cbd6df;border-radius:8px;background:white;color:inherit;padding:9px 14px;max-width:100%}button,select,summary{cursor:pointer}button:hover,button.active{background:#def6f2;color:#005e58;border-color:#32a99c}button.primary{background:#006b64;color:white}section,details{background:white;border:1px solid #dce4ea;border-radius:14px;margin:16px 0;padding:20px}small,th{font-size:12px;color:#506579;font-weight:650;letter-spacing:.4px}#banner{border-left:6px solid currentColor}#status{font-size:26px;font-weight:800}.BLOCK{color:#ad2841}.PASS{color:#006b54}.UNVERIFIED{color:#905000}#info{color:#213b50;overflow-wrap:anywhere}#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:18px}#stats div{background:#f1f6f9;padding:12px;border-radius:9px;color:#11344c}#stats strong{display:block;font-size:23px}h2{font-size:19px;margin:0 auto 0 0}table{border-collapse:collapse;width:100%;text-align:left;margin-top:15px;font-size:14px}th,td{padding:12px 9px;border-bottom:1px solid #e0e6ed;vertical-align:top;overflow-wrap:anywhere}th{background:#f4f7fa}td:first-child{font-weight:700}summary{font-weight:bold}textarea{display:block;width:100%;margin:10px 0;font:13px/1.5 monospace}footer{padding:20px 0;color:#526678}#runs{margin-top:12px}#error{color:#a1243a}#mode{margin-left:auto}
+@media(max-width:700px){#stats{grid-template-columns:1fr 1fr}section,details{padding:13px}#mode{margin:0}thead{display:none}td{display:grid;grid-template-columns:32% 68%;padding:5px 0;border:none}td:before{content:attr(data-name);color:#577084;font-weight:500}tr{display:block;border-top:1px solid #dde5eb;padding:12px 0}header span{font-size:12px}button{padding:8px}}
+@media print{nav,button,details,select,input,header span,.noprint{display:none!important}body{background:white}section{padding:8px}tr{break-inside:avoid}thead{display:table-header-group}td{display:table-cell}td:before{display:none}table{font-size:11px}}
+</style>
+<header><div><b>◈</b><strong>AgentProof</strong> / SAP assurance<span>● Local processing</span></div></header>
+<main><h1>Verify an agent run</h1><p>Compare the approved changes with the observed result, including records the agent should have left alone.</p>
+<nav id="choices"><button data-type="ECP">ECP wage types</button><button data-type="Migration">EC migration</button><button data-type="Payroll">Payroll</button>
+<select id="mode" aria-label="Demo scenario"><option value="fault">Demo · Injected errors</option><option value="gap">Demo · Missing log</option><option value="clean">Demo · Corrected</option></select></nav>
+<details id="editor"><summary>Import or edit evidence</summary><p>Use a JSON bundle or replace each of the five sections separately. Use masked data. The complete flag and counts should come from an independent source. Editing invalidates the previous result.</p>
+<div class="row"><select id="part" aria-label="Evidence section"><option value="">Full bundle</option><option>rules</option><option>approved</option><option>before</option><option>after</option><option>log</option></select><input type="file" id="file" accept=".json" aria-label="Upload JSON"><button id="template">Save inputs</button></div>
+<textarea id="input" rows="12" spellcheck="false" aria-label="Evidence JSON"></textarea><button class="primary" id="run">Run verification</button><span id="error" role="alert"></span></details>
+<div id="report"><section id="banner" aria-live="polite"><small id="source"></small><div id="status"></div><div id="info"></div><div id="stats"></div></section>
+<section><div class="row"><h2>Findings</h2><input id="query" placeholder="Filter by ID or rule" aria-label="Filter findings"><button id="csv">CSV</button><button id="json">Evidence JSON</button><button onclick="print()">Print / PDF</button></div><div id="list"></div></section></div>
+<details><summary>Run history · this session</summary><div id="runs"></div></details>
+<footer>Advisory checks only. A pass applies to supplied evidence. This tool cannot authenticate extracts, approve a release or change SAP. Exports may contain sensitive values.</footer></main>
+<script>
+'use strict';
+const schemas={
+  ECP:['company','start','end','processing','cumulation','transport'],
+  Migration:['company','start','end','manager','salaryPence','frequency'],
+  Payroll:['company','period','grossPence','deductionsPence','netPence','payment']
+};
+const valid=s=>typeof s==='string' && !!s.trim() && s===s.trim();
+const date=s=>/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().startsWith(s);
+function verify(bundle){
+  let issues=[], matches=0, changes=0, delta=null;
+  function flag(id,rule,expected,actual,action,level='Block'){
+    issues.push({level,id,rule,expected:String(expected??'Absent'),actual:String(actual??'Absent'),action});
+  }
+  const gap=(id,rule)=>flag(id,rule,'Complete evidence','Missing or invalid','Obtain a fresh independent extract and rerun','Evidence');
+  function finish(){
+    const decision=issues.some(x=>x.level==='Block')?'BLOCK':issues.length?'UNVERIFIED':'PASS';
+    return {version:'1.0',decision,matches,changes,deltaPence:delta,issues};
+  }
+  const {rules:r,approved,before,after,log}=bundle||{};
+  if(!r||!Object.hasOwn(schemas,r.type)||!valid(r.type)||!valid(r.agent)||!valid(r.owner)||!valid(r.run)||
+    !valid(r.reviewer)||!Array.isArray(r.companies)||!r.companies.length||!r.companies.every(valid)||
+    ![before,approved,after,log].every(Array.isArray)||!approved.length||r.complete!==true||
+    !Number.isInteger(r.beforeCount)||!Number.isInteger(r.afterCount)||!Number.isInteger(r.approvedCount)){
+    gap('Run','Check policy, control counts and five inputs');return finish();
+  }
+  if(r.reviewer===r.agent)flag('Run','Self review','Separate reviewer',r.agent,'Assign an independent reviewer');
+  const fields=schemas[r.type], scope=new Set(r.companies);
+  function index(rows,label){
+    let map=new Map();
+    if(rows.length!==r[label+'Count'])gap('Run',label+' control count');
+    for(const row of rows){
+      if(!valid(row?.id)){gap('Run',label+' record ID');continue}
+      const id=row.id;
+      if(map.has(id))flag(id,label+' duplicate','Unique ID',id,'Reconcile duplicate records before retrying');
+      if(!fields.every(k=>valid(row[k]))||Object.keys(row).some(k=>k!=='id'&&!fields.includes(k)))gap(id,label+' schema');
+      map.set(id,row);
+    }
+    return map;
+  }
+  const base=index(before,'before'), plan=index(approved,'approved'), result=index(after,'after');
+  const events=new Map(), payments=new Map();
+  for(const e of log){
+    if(!valid(e?.id)||e.run!==r.run||!valid(e.agent)){gap('Run','Log identity');continue}
+    if(events.has(e.id))flag(e.id,'Multiple writers or retries','One final event',e.agent,'Reconcile conflicting writes');
+    events.set(e.id,e);
+    if(e.agent!==r.agent)flag(e.id,'Agent scope',r.agent,e.agent,'Review writer permissions');
+    if(!plan.has(e.id))flag(e.id,'Unapproved event','No write',e.agent,'Reconcile with approved scope');
+    if(e.status!=='SUCCESS')gap(e.id,'Successful execution evidence');
+  }
+  const equal=(a,b)=>a&&b?fields.every(k=>a[k]===b[k]):a===b;
+  let total=0n, measurable=r.type==='Payroll'&&!issues.some(i=>i.level==='Evidence'||i.rule.includes('duplicate'));
+  for(const id of new Set([...plan.keys(),...base.keys(),...result.keys()])){
+    const old=base.get(id), target=plan.get(id), current=result.get(id), expected=target||old;
+    const changed=!equal(old,current);
+    if(changed)changes++;
+    if(target&&!events.has(id))gap(id,'Execution log');
+    if(target||changed){
+      for(const co of new Set([old,target,current].filter(Boolean).map(x=>x.company)))
+        if(!scope.has(co))flag(id,'Company scope',r.companies.join(', '),co,'Check both source and destination permissions');
+    }
+    if(!target&&changed)flag(id,'Unexpected '+(!current?'deletion':old?'update':'creation'),JSON.stringify(old),JSON.stringify(current),'Investigate unapproved change and restore if appropriate');
+    if(target&&!current)flag(id,'Missing record','Present',null,'Check rejected rows and reload the missing key');
+    if(target&&current)for(const k of fields)if(target[k]!==current[k])
+      flag(id,k,target[k],current[k],'Review mapping for '+k+' and re-extract');
+    if(target&&equal(target,current))matches++;
+    if(!current||!expected)measurable=false;
+    if(!current)continue;
+    const c=current;
+    if(r.type!=='Payroll'&&(!date(c.start)||!date(c.end)||c.start>c.end))
+      flag(id,'Validity','Ordered ISO dates',c.start+' – '+c.end,'Correct effective dates');
+    if(r.type==='Migration'){
+      if(c.manager!=='ROOT'&&!result.has(c.manager))flag(id,'Manager','Existing ID',c.manager,'Load manager or correct relationship');
+      if(!['MONTHLY','ANNUAL'].includes(c.frequency)||!/^\d+$/.test(c.salaryPence))
+        flag(id,'Salary basis','Nonnegative pence and valid frequency',c.frequency,'Confirm salary units');
+    }
+    if(r.type==='Payroll'){
+      if(payments.has(c.payment))flag(id,'Duplicate payment', 'Unique reference',c.payment,'Check payment against '+payments.get(c.payment));
+      payments.set(c.payment,id);
+      if(!/^\d{4}-(0[1-9]|1[012])$/.test(c.period))gap(id,'Payroll period');
+      const money=[c.grossPence,c.deductionsPence,c.netPence,expected?.netPence];
+      if(!money.every(v=>valid(v)&&/^-?\d{1,16}$/.test(v))){gap(id,'Pence values');measurable=false}
+      else{
+        const [g,d,n,t]=money.map(BigInt);
+        if(g-d!==n)flag(id,'Gross less deductions',g-d,n,'Reconcile payroll components');
+        total+=n-t;
+      }
+    }
+  }
+  if(r.type==='Migration'){
+    const done=new Set();
+    for(const id of result.keys()){
+      const path=new Set();let key=id;
+      while(key!=='ROOT'&&result.has(key)&&!done.has(key)){
+        if(path.has(key)){flag(key,'Reporting cycle','Acyclic hierarchy',key,'Correct reporting line');break}
+        path.add(key);key=result.get(key).manager;
+      }
+      for(const item of path)done.add(item);
+    }
+    if(result.has('ROOT'))gap('ROOT','Reserved manager ID');
+  }
+  if(measurable)delta=String(total);
+  return finish();
+}
+function sample(type,mode='fault'){
+  const rules={type,agent:type+'-01',owner:'HR Operations',reviewer:'QA-02',companies:['1000'],run:'DEMO-'+type,complete:true,beforeCount:1,approvedCount:4,afterCount:5};
+  const rows=Array.from({length:5},(_,i)=>{
+    const common={id:(type==='ECP'?'WT':'P')+(100+i),company:'1000'};
+    if(type==='Payroll')return {...common,period:'2027-04',grossPence:'400000',deductionsPence:'95000',netPence:'305000',payment:'TRX-'+i};
+    Object.assign(common,{start:'2027-04-01',end:'9999-12-31'});
+    return type==='ECP'?{...common,processing:'03',cumulation:'01',transport:'DEVK900101'}:
+      {...common,manager:i?'P100':'ROOT',salaryPence:'6000000',frequency:'ANNUAL'};
+  });
+  const before=rows.slice(0,1),approved=rows.slice(1),after=structuredClone(rows);
+  const log=approved.map(({id})=>({id,run:rules.run,agent:rules.agent,status:'SUCCESS'}));
+  if(mode==='fault'){
+    if(type==='ECP'){after[1].processing='09';after[2].transport='DEVK900199';after[0].company='2000';after.pop();rules.afterCount--}
+    if(type==='Migration'){after[1].frequency='MONTHLY';after[2].manager='P999';after[3].manager='P103'}
+    if(type==='Payroll'){after[1].netPence='355000';after[2].payment='TRX-1'}
+  }
+  if(mode==='gap')log.pop();
+  return {rules,approved,before,after,log};
+}
+if(typeof module!=='undefined')module.exports={verify,sample,schemas};
+
+const $=id=>document.getElementById(id), str=x=>JSON.stringify(x,null,2);
+let type='ECP',bundle,report,part='',historyRows=[],prior='';
+function save(name,data){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+function element(parent,tag,text){let e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+const labels=['Level','Record','Check','Expected','Observed','Next action'];
+function show(all=false){
+ const list=$('list');list.replaceChildren();
+ const filter=all?'':$('query').value.toLowerCase();
+ const rows=report.issues.filter(i=>!filter||(i.id+' '+i.rule).toLowerCase().includes(filter));
+ if(!rows.length)return element(list,'p',report.issues.length?'No matching findings. Clear the filter to see all.':'All supplied records passed the configured checks.');
+ const table=element(list,'table',''),head=table.createTHead().insertRow(),body=table.createTBody();
+ labels.forEach(k=>element(head,'th',k));
+ for(const item of rows.slice(0,all?Infinity:200)){
+  const tr=body.insertRow();Object.values(item).forEach((v,i)=>{const td=element(tr,'td',v);td.dataset.name=labels[i]});
+ }
+ if(rows.length>200&&!all)element(list,'p','First 200 of '+rows.length+' shown. Exports include all findings.');
+}
+function run(source){
+ const r=bundle.rules||{};
+ report={...verify(bundle),source,checked:new Date().toISOString()};
+ $('report').hidden=false;$('error').textContent='';$('query').value='';
+ $('source').textContent=source+' · '+(r.run||'No run ID')+' · '+report.checked;
+ $('banner').className=report.decision;$('status').textContent=report.decision;
+ $('info').textContent=({BLOCK:'Hold release and investigate.',UNVERIFIED:'Hold release until evidence is complete.',PASS:'Ready for human review.'})[report.decision]+'  ·  Agent '+(r.agent||'—')+'  ·  Owner '+(r.owner||'—')+'  ·  Reviewer '+(r.reviewer||'—');
+ $('stats').replaceChildren();
+ for(const [name,v] of [['Approved rows',bundle.approved?.length??'—'],['Exact matches',report.matches],['Changed IDs',report.changes],['Findings',report.issues.length]]){
+ const box=element($('stats'),'div','');element(box,'small',name);element(box,'strong',v)}
+ if(report.deltaPence!==null)element($('info'),'div','Net variance (observed less expected) · '+report.deltaPence+' pence');
+ show();historyRows.unshift($('source').textContent+' · '+report.decision+' · '+report.issues.length+' findings');
+ $('runs').replaceChildren();historyRows.slice(0,30).forEach(x=>element($('runs'),'p',x));
+}
+function populate(){prior=$('input').value=str(part?bundle[part]:bundle)??''}
+function demo(){
+ bundle=sample(type,$('mode').value);part=$('part').value='';populate();
+ document.querySelectorAll('[data-type]').forEach(b=>b.classList.toggle('active',b.dataset.type===type));
+ run('Synthetic '+type+' / '+$('mode').value);
+}
+function dirty(){$('report').hidden=true;$('error').textContent=' Run verification to refresh the decision.';document.querySelectorAll('[data-type]').forEach(b=>b.classList.remove('active'))}
+function apply(){
+ try{
+ if($('input').value!==prior){
+ const value=JSON.parse($('input').value);
+ if(!part&&(!value||typeof value!=='object'||Array.isArray(value)))throw Error();
+ if(part)bundle[part]=value;else bundle=value;
+ prior=$('input').value;
+ }
+ return true
+ }catch{dirty();$('error').textContent=' Invalid JSON. Correct this input or reload a demo.';return false}
+}
+$('input').oninput=dirty;
+$('part').onchange=()=>{if(!apply())return $('part').value=part;part=$('part').value;populate()};
+$('file').onchange=async e=>{let file=e.target.files[0];if(!file)return;dirty();e.target.value='';
+ try{$('input').value=await file.text();apply()}catch{$('input').value='';$('error').textContent=' Unable to read file.'}};
+$('run').onclick=()=>{if(apply()){run('Manual '+(bundle.rules?.type||'input'));$('editor').open=false}};
+$('mode').onchange=demo;
+document.querySelectorAll('[data-type]').forEach(b=>b.onclick=()=>{type=b.dataset.type;demo()});
+$('query').oninput=()=>show();
+$('template').onclick=()=>{if(apply())save('inputs.json',str(bundle))};
+$('json').onclick=()=>save('evidence.json',str({report,bundle}));
+$('csv').onclick=()=>save('findings.csv',[labels,...report.issues.map(i=>Object.values(i))].map(row=>row.map(v=>'"'+(/^[\s]*[=+@-]/.test(v)?"'":"")+v.replaceAll('"','""')+'"').join(',')).join('\r\n'));
+onbeforeprint=()=>show(true);onafterprint=()=>show();demo();
+</script></html>
