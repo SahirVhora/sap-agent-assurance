@@ -20,7 +20,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
                 q('#mode').select_option(mode)
                 assert q('#status').inner_text()==decision
                 assert page.evaluate('document.body.scrollWidth<=innerWidth')
-                data=json.loads(download('#json'))
+                data=page.evaluate('({report,bundle})')
                 path=Path(tmp)/'input.json'
                 path.write_text(json.dumps(data['bundle']))
                 proc=subprocess.run(['node','cli.js',path],capture_output=True)
@@ -28,6 +28,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
                 cli=json.loads(proc.stdout)['report']
                 for key in ['issues','matches','decision','deltaPence','changes']:
                     assert cli[key]==data['report'][key]
+        assert json.loads(download('#json'))==data
         q('#query').fill('duplicate')
         assert q('tbody tr').count()==1
         assert 'Gross less deductions' in download('#csv')

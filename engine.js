@@ -17,7 +17,7 @@ function verify(bundle){
     return {version:'1.0',decision,matches,changes,deltaPence:delta,issues};
   }
   const {rules:r,approved,before,after,log}=bundle||{};
-  if(!r||!Object.hasOwn(schemas,r.type)||!valid(r.type)||!valid(r.agent)||!valid(r.owner)||!valid(r.run)||
+  if(!bundle||Object.keys(bundle).some(k=>!["approved","before","after","log","rules"].includes(k))||!r||!Object.hasOwn(schemas,r.type)||!valid(r.type)||!valid(r.agent)||!valid(r.owner)||!valid(r.run)||
     !valid(r.reviewer)||!Array.isArray(r.companies)||!r.companies.length||!r.companies.every(valid)||
     ![before,approved,after,log].every(Array.isArray)||!approved.length||r.complete!==true||
     !Number.isInteger(r.beforeCount)||!Number.isInteger(r.afterCount)||!Number.isInteger(r.approvedCount)){
